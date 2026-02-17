@@ -526,6 +526,10 @@ export function getBackendPath(project: Project): string | null {
     app ? path.resolve(app.getAppPath(), '..', 'backend') : null,
     // If running from repo root with apps structure
     path.resolve(process.cwd(), 'apps', 'backend'),
+    // Fallback: walk up from project path looking for apps/backend sibling
+    // (handles external projects under the same parent as Auto-Claude)
+    path.resolve(project.path, '..', '..', 'Auto-claude', 'apps', 'backend'),
+    path.resolve(project.path, '..', '..', 'Auto-Claude', 'apps', 'backend'),
   ].filter((p): p is string => p !== null);
 
   for (const backendPath of possiblePaths) {

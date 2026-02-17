@@ -100,21 +100,26 @@ logger = logging.getLogger(__name__)
 
 def validate_subtask_files(subtask: dict, project_dir: Path) -> dict:
     """
-    Validate all files_to_modify exist before subtask execution.
+    Validate files_to_modify and reclassify non-existent files to files_to_create.
+
+    The planner may place new files in files_to_modify instead of files_to_create.
+    Rather than blocking execution, this function automatically moves non-existent
+    files to files_to_create so the coder can proceed.
 
     Args:
         subtask: Subtask dictionary containing files_to_modify array
+                 (mutated in-place: missing files moved to files_to_create)
         project_dir: Root directory of the project
 
     Returns:
         dict with:
-        - success (bool): True if all files exist
+        - success (bool): True if validation passes (only fails for invalid paths)
         - error (str): Error message if validation fails
-        - missing_files (list): List of missing file paths
+        - reclassified_files (list): Files moved from files_to_modify to files_to_create
         - invalid_paths (list): List of paths that resolve outside the project
         - suggestion (str): Actionable suggestion for resolution
     """
-    missing_files = []
+    reclassified = []
     invalid_paths = []
 
     resolved_project = Path(project_dir).resolve()
@@ -124,27 +129,30 @@ def validate_subtask_files(subtask: dict, project_dir: Path) -> dict:
             invalid_paths.append(file_path)
             continue
         if not full_path.exists():
-            missing_files.append(file_path)
+            reclassified.append(file_path)
 
     if invalid_paths:
         return {
             "success": False,
             "error": f"Paths resolve outside project boundary: {', '.join(invalid_paths)}",
-            "missing_files": missing_files,
+            "reclassified_files": [],
             "invalid_paths": invalid_paths,
             "suggestion": "Update implementation plan to use paths within the project directory",
         }
 
-    if missing_files:
-        return {
-            "success": False,
-            "error": f"Planned files do not exist: {', '.join(missing_files)}",
-            "missing_files": missing_files,
-            "invalid_paths": [],
-            "suggestion": "Update implementation plan with correct filenames or create missing files",
-        }
+    # Move non-existent files from files_to_modify to files_to_create
+    if reclassified:
+        existing_create = subtask.get("files_to_create", [])
+        subtask["files_to_create"] = existing_create + reclassified
+        subtask["files_to_modify"] = [
+            f for f in subtask.get("files_to_modify", []) if f not in reclassified
+        ]
 
-    return {"success": True, "missing_files": [], "invalid_paths": []}
+    return {
+        "success": True,
+        "reclassified_files": reclassified,
+        "invalid_paths": [],
+    }
 
 
 def _check_and_clear_resume_file(
@@ -683,11 +691,10 @@ async def run_autonomous_agent(
                     print("No pending subtasks found - build may be complete!")
                     break
 
-            # Validate that all files_to_modify exist before attempting execution
-            # This prevents infinite retry loops when implementation plan references non-existent files
+            # Validate files and reclassify non-existent files_to_modify as files_to_create
             validation_result = validate_subtask_files(next_subtask, project_dir)
             if not validation_result["success"]:
-                # File validation failed - record error and skip session
+                # Only fails for invalid paths (outside project boundary)
                 error_msg = validation_result["error"]
                 suggestion = validation_result.get("suggestion", "")
 
@@ -735,6 +742,14 @@ async def run_autonomous_agent(
                 # Small delay before retry
                 await asyncio.sleep(AUTO_CONTINUE_DELAY_SECONDS)
                 continue  # Skip to next iteration
+
+            # Log any files that were reclassified from modify to create
+            reclassified = validation_result.get("reclassified_files", [])
+            if reclassified:
+                print_status(
+                    f"Reclassified {len(reclassified)} non-existent file(s) from files_to_modify to files_to_create: {', '.join(reclassified)}",
+                    "info",
+                )
 
             # Create client for coding phase (after file validation passes)
             client = create_client(

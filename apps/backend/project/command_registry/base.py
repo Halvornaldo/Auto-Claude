@@ -102,6 +102,10 @@ BASE_COMMANDS: set[str] = {
     # Git (always needed)
     "git",
     "gh",
+    # Node.js (commonly needed)
+    "npm",
+    "npx",
+    "node",
     # Process management (with validation in security.py)
     "ps",
     "pgrep",
